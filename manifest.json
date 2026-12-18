@@ -1,0 +1,11 @@
+{
+  "display_name": "批量管理：世界书与预设",
+  "loading_order": 100,
+  "js": "index.js",
+  "css": "style.css",
+  "author": "sitingge",
+  "version": "1.0.0",
+  "homePage": "https://github.com/sitingge/st-batch-manager",
+  "auto_update": false,
+  "minimum_client_version": "1.12.0"
+}

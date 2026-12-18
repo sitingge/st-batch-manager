@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "minimum": {
+    "sillytavern": "1.12.0",
+    "tavernHelper": null
+  },
+  "requirements": [
+    {
+      "id": "host-context",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext",
+      "required": true,
+      "fallback": null
+    },
+    {
+      "id": "request-headers",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext().getRequestHeaders",
+      "required": false,
+      "fallback": "回退到基础 application/json 请求头；在开启 CSRF 校验的酒馆版本中写入可能失败，自检面板会显式标注告警。"
+    },
+    {
+      "id": "preset-manager",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext().getPresetManager",
+      "required": false,
+      "fallback": "降级为直接调用同源 /api/presets/get、/api/presets/save、/api/presets/delete 接口读写 openai 预设，并在执行后提示刷新页面同步原生下拉框。"
+    },
+    {
+      "id": "write-extension-field",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext().writeExtensionField",
+      "required": false,
+      "fallback": "解除角色主世界书绑定时降级为调用 /api/characters/merge-attributes 清除 data.extensions.world。"
+    },
+    {
+      "id": "slash-command-parser",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext().SlashCommandParser",
+      "required": false,
+      "fallback": "跳过注册 /batch-manager 命令，仍可通过扩展设置面板与顶部扩展菜单打开批量管理窗口。"
+    }
+  ]
+}

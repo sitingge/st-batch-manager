@@ -97,7 +97,8 @@ export function createBatchManagerModal() {
   const state = {
     open: false,
     busy: false,
-    activeTab: 'worldbooks', // 'worldbooks' | 'presets' | 'diagnostics'
+    activeTab: 'worldbooks', // 'characters' | 'worldbooks' | 'presets' | 'diagnostics'
+    mobilePane: 'list', // 'list' | 'detail' (仅 <=820px 窄屏单栏切换生效)
 
     worldbooks: [],
     worldbookFilter: 'all', // 'all' | 'bound' | 'primary' | 'extra' | 'unbound'
@@ -172,6 +173,7 @@ export function createBatchManagerModal() {
     if (!name) return;
     let record = state.openWorldbooks.get(name);
     state.activeWorldbookName = name;
+    state.mobilePane = 'detail';
 
     if (record && !forceReload && (record.data || record.loading)) {
       renderBody();
@@ -221,6 +223,9 @@ export function createBatchManagerModal() {
     if (state.activeWorldbookName === name) {
       const remaining = Array.from(state.openWorldbooks.keys());
       state.activeWorldbookName = remaining.length > 0 ? remaining[remaining.length - 1] : null;
+      if (!state.activeWorldbookName && state.worldbookPanel === 'none') {
+        state.mobilePane = 'list';
+      }
     }
     renderBody();
   }
@@ -229,6 +234,7 @@ export function createBatchManagerModal() {
     if (!name) return;
     let record = state.openPresets.get(name);
     state.activePresetName = name;
+    state.mobilePane = 'detail';
 
     if (record && !forceReload && (record.data || record.loading)) {
       renderBody();
@@ -279,6 +285,9 @@ export function createBatchManagerModal() {
     if (state.activePresetName === name) {
       const remaining = Array.from(state.openPresets.keys());
       state.activePresetName = remaining.length > 0 ? remaining[remaining.length - 1] : null;
+      if (!state.activePresetName && state.presetPanel === 'none') {
+        state.mobilePane = 'list';
+      }
     }
     renderBody();
   }
@@ -439,13 +448,38 @@ export function createBatchManagerModal() {
   function openWorldbookInsertPanel(draft = null) {
     state.worldbookInsertDraft = draft;
     state.worldbookPanel = 'add';
+    state.mobilePane = 'detail';
     renderBody();
   }
 
   function openPresetInsertPanel(draft = null) {
     state.presetInsertDraft = draft;
     state.presetPanel = 'add';
+    state.mobilePane = 'detail';
     renderBody();
+  }
+
+  function renderMobilePaneSwitcher(listLabel, detailLabel) {
+    return el('div', { className: 'stbm-mobile-viewbar' }, [
+      el('button', {
+        type: 'button',
+        className: `stbm-mobile-viewbtn ${state.mobilePane === 'list' ? 'is-active' : ''}`,
+        text: listLabel,
+        onclick: () => {
+          state.mobilePane = 'list';
+          renderBody();
+        },
+      }),
+      el('button', {
+        type: 'button',
+        className: `stbm-mobile-viewbtn ${state.mobilePane === 'detail' ? 'is-active' : ''}`,
+        text: detailLabel,
+        onclick: () => {
+          state.mobilePane = 'detail';
+          renderBody();
+        },
+      }),
+    ]);
   }
 
   function renderWorldbookAddPanel() {
@@ -1556,7 +1590,9 @@ export function createBatchManagerModal() {
   }
 
   function renderWorldbooksTab() {
-    const container = el('div', { className: 'stbm-tab-content' });
+    const container = el('div', {
+      className: `stbm-tab-content ${state.mobilePane === 'detail' ? 'stbm-mobile-in-detail' : ''}`,
+    });
 
     const filters = [
       { id: 'all', label: `全部 (${state.worldbooks.length})` },
@@ -1619,6 +1655,7 @@ export function createBatchManagerModal() {
           text: `批量删除 (${selectedCount})`,
           onclick: () => {
             state.worldbookPanel = state.worldbookPanel === 'delete' ? 'none' : 'delete';
+            if (state.worldbookPanel === 'delete') state.mobilePane = 'detail';
             renderBody();
           },
         }),
@@ -1750,10 +1787,17 @@ export function createBatchManagerModal() {
     rightChildren.push(renderWorldbookInspector());
 
     const rightPane = el('div', { className: 'stbm-pane-right' }, rightChildren);
+    const mobileBar = renderMobilePaneSwitcher(
+      `← 世界书列表 (${state.worldbooks.length})`,
+      `详情 / 操作${state.openWorldbooks.size ? ` (${state.openWorldbooks.size})` : ''}`,
+    );
 
     renderWorldbookListItems();
     container.appendChild(topRow);
-    container.appendChild(el('div', { className: 'stbm-split' }, [leftPane, rightPane]));
+    container.appendChild(mobileBar);
+    container.appendChild(
+      el('div', { className: `stbm-split stbm-mobile-pane-${state.mobilePane}` }, [leftPane, rightPane]),
+    );
     return container;
   }
 
@@ -2730,7 +2774,9 @@ export function createBatchManagerModal() {
   }
 
   function renderPresetsTab() {
-    const container = el('div', { className: 'stbm-tab-content' });
+    const container = el('div', {
+      className: `stbm-tab-content ${state.mobilePane === 'detail' ? 'stbm-mobile-in-detail' : ''}`,
+    });
     const selectedCount = state.selectedPresets.size;
 
     const topRow = el('div', { className: 'stbm-top-strip' }, [
@@ -2771,6 +2817,7 @@ export function createBatchManagerModal() {
           text: `批量删除 (${selectedCount})`,
           onclick: () => {
             state.presetPanel = state.presetPanel === 'delete' ? 'none' : 'delete';
+            if (state.presetPanel === 'delete') state.mobilePane = 'detail';
             renderBody();
           },
         }),
@@ -2892,10 +2939,17 @@ export function createBatchManagerModal() {
     rightChildren.push(renderPresetInspector());
 
     const rightPane = el('div', { className: 'stbm-pane-right' }, rightChildren);
+    const mobileBar = renderMobilePaneSwitcher(
+      `← 预设列表 (${state.presets.length})`,
+      `详情 / 操作${state.openPresets.size ? ` (${state.openPresets.size})` : ''}`,
+    );
 
     renderPresetListItems();
     container.appendChild(topRow);
-    container.appendChild(el('div', { className: 'stbm-split' }, [leftPane, rightPane]));
+    container.appendChild(mobileBar);
+    container.appendChild(
+      el('div', { className: `stbm-split stbm-mobile-pane-${state.mobilePane}` }, [leftPane, rightPane]),
+    );
     return container;
   }
 
@@ -3015,6 +3069,7 @@ export function createBatchManagerModal() {
           text: t.label,
           onclick: () => {
             state.activeTab = t.id;
+            state.mobilePane = 'list';
             renderBody();
           },
         });

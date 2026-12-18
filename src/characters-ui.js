@@ -58,6 +58,7 @@ export function createCharactersTabController({ state, renderBody, pushLog, setS
     if (!avatar) return;
     let rec = state.openCharacters.get(avatar);
     state.activeCharacterAvatar = avatar;
+    state.mobilePane = 'detail';
 
     if (rec && !forceReload && (rec.fullData || rec.loading)) {
       renderBody();
@@ -116,6 +117,9 @@ export function createCharactersTabController({ state, renderBody, pushLog, setS
     if (state.activeCharacterAvatar === avatar) {
       const rest = Array.from(state.openCharacters.keys());
       state.activeCharacterAvatar = rest.length > 0 ? rest[rest.length - 1] : null;
+      if (!state.activeCharacterAvatar && state.characterPanel === 'none') {
+        state.mobilePane = 'list';
+      }
     }
     renderBody();
   }
@@ -863,7 +867,9 @@ export function createCharactersTabController({ state, renderBody, pushLog, setS
   }
 
   function renderCharactersTab() {
-    const container = el('div', { className: 'stbm-tab-content' });
+    const container = el('div', {
+      className: `stbm-tab-content ${state.mobilePane === 'detail' ? 'stbm-mobile-in-detail' : ''}`,
+    });
     const filters = [
       { id: 'all', label: `全部 (${state.characters.length})` },
       { id: 'with_wb', label: `已绑世界书 (${state.characters.filter((c) => c.primaryWorld || c.extraWorlds.length > 0).length})` },
@@ -910,6 +916,7 @@ export function createCharactersTabController({ state, renderBody, pushLog, setS
           text: `批量删除角色卡 (${selectedCount})`,
           onclick: () => {
             state.characterPanel = state.characterPanel === 'delete' ? 'none' : 'delete';
+            if (state.characterPanel === 'delete') state.mobilePane = 'detail';
             renderBody();
           },
         }),
@@ -1025,10 +1032,33 @@ export function createCharactersTabController({ state, renderBody, pushLog, setS
     }
     rightChildren.push(renderCharacterInspector());
     const rightPane = el('div', { className: 'stbm-pane-right' }, rightChildren);
+    const mobileBar = el('div', { className: 'stbm-mobile-viewbar' }, [
+      el('button', {
+        type: 'button',
+        className: `stbm-mobile-viewbtn ${state.mobilePane === 'list' ? 'is-active' : ''}`,
+        text: `← 角色列表 (${state.characters.length})`,
+        onclick: () => {
+          state.mobilePane = 'list';
+          renderBody();
+        },
+      }),
+      el('button', {
+        type: 'button',
+        className: `stbm-mobile-viewbtn ${state.mobilePane === 'detail' ? 'is-active' : ''}`,
+        text: `详情 / 操作${state.openCharacters.size ? ` (${state.openCharacters.size})` : ''}`,
+        onclick: () => {
+          state.mobilePane = 'detail';
+          renderBody();
+        },
+      }),
+    ]);
 
     renderCharacterListItems();
     container.appendChild(topRow);
-    container.appendChild(el('div', { className: 'stbm-split' }, [leftPane, rightPane]));
+    container.appendChild(mobileBar);
+    container.appendChild(
+      el('div', { className: `stbm-split stbm-mobile-pane-${state.mobilePane}` }, [leftPane, rightPane]),
+    );
     return container;
   }
 

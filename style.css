@@ -42,13 +42,14 @@
 .stbm-overlay {
   position: fixed;
   inset: 0;
-  z-index: 10050;
+  z-index: 20000;
   background: rgba(0, 0, 0, 0.72);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 14px;
+  overscroll-behavior: contain;
 }
 
 .stbm-dialog {
@@ -1090,47 +1091,297 @@
   color: #fca5a5;
 }
 
-/* 窄屏与移动端：切换为上下排列，左列表固定清晰滚动区，不遮挡操作 */
+#stbm_modal_overlay select option {
+  background: #1e2029;
+  color: #eceef5;
+}
+
+/* 桌面端隐藏移动端视图切换条 */
+.stbm-mobile-viewbar {
+  display: none;
+}
+
+/* 窄屏与手机端：全屏 dvh + 单栏列表/详情切换，杜绝嵌套滚动、溢出与按钮截断 */
 @media (max-width: 820px) {
   .stbm-overlay {
-    padding: 6px;
+    padding: 0;
+    align-items: stretch;
   }
 
   .stbm-dialog {
-    width: 100%;
-    height: 96vh;
-  }
-
-  .stbm-body {
-    overflow-y: auto;
-  }
-
-  .stbm-tab-content {
-    flex: 0 0 auto;
-  }
-
-  .stbm-split {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .stbm-pane-left {
-    max-height: 240px;
-    flex: 0 0 auto;
-  }
-
-  .stbm-pane-right {
-    overflow-y: visible;
-    flex: 0 0 auto;
+    width: 100vw;
+    max-width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: none;
+    font-size: 14px;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
   .stbm-header {
-    flex-direction: column;
-    align-items: flex-start;
+    padding: 10px 12px;
+    gap: 8px;
+    flex-direction: row;
+    align-items: center;
   }
 
-  .stbm-field-sm {
-    flex: 1 1 120px;
+  .stbm-title {
+    font-size: 1.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .stbm-subtitle {
+    display: none;
+  }
+
+  .stbm-tabs {
+    padding: 2px 10px 0;
+    gap: 2px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .stbm-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .stbm-tab {
+    padding: 8px 10px;
+    font-size: 0.88em;
+  }
+
+  .stbm-body {
+    padding: 8px 10px 12px;
+    gap: 8px;
+    overflow: hidden;
+  }
+
+  .stbm-tab-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 8px;
+  }
+
+  .stbm-top-strip {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .stbm-tab-content.stbm-mobile-in-detail > .stbm-top-strip {
+    display: none;
+  }
+
+  .stbm-filter-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .stbm-filter-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .stbm-chip {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 5px 10px;
+  }
+
+  .stbm-toolbar-actions {
+    gap: 6px;
+  }
+
+  .stbm-mobile-viewbar {
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 3px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+  }
+
+  .stbm-mobile-viewbtn {
+    appearance: none;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    padding: 7px 8px;
+    font-size: 0.88em;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .stbm-mobile-viewbtn.is-active {
+    background: var(--SmartThemeQuoteColor, #3b82f6);
+    color: #fff;
+  }
+
+  .stbm-split {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .stbm-split.stbm-mobile-pane-list > .stbm-pane-right {
+    display: none;
+  }
+
+  .stbm-split.stbm-mobile-pane-detail > .stbm-pane-left {
+    display: none;
+  }
+
+  .stbm-pane-left {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    padding: 8px;
+  }
+
+  .stbm-pane-right {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    padding-right: 0;
+  }
+
+  .stbm-list {
+    -webkit-overflow-scrolling: touch;
+    padding-right: 0;
+  }
+
+  .stbm-list-item {
+    padding: 10px;
+    min-height: 48px;
+  }
+
+  .stbm-list-item input[type="checkbox"],
+  .stbm-chat-row-left input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+  }
+
+  .stbm-open-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 6px;
+    scrollbar-width: none;
+  }
+
+  .stbm-open-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .stbm-open-tab {
+    flex-shrink: 0;
+    max-width: 170px;
+  }
+
+  .stbm-inspector,
+  .stbm-subpanel {
+    padding: 10px;
+  }
+
+  .stbm-inspector-head,
+  .stbm-subpanel-head,
+  .stbm-entry-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .stbm-entry-meta-main,
+  .stbm-chat-row-left {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+
+  .stbm-entry-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .stbm-btn {
+    white-space: normal;
+    text-align: center;
+    max-width: 100%;
+    min-height: 32px;
+  }
+
+  .stbm-btn-xs {
+    padding: 5px 9px;
+    font-size: 0.82em;
+    min-height: 30px;
+  }
+
+  /* 防止 iOS Safari 聚焦小于 16px 的输入框时自动放大页面 */
+  .stbm-input,
+  .stbm-select,
+  .stbm-textarea {
+    font-size: 16px;
+    padding: 8px 10px;
+    max-width: 100%;
+  }
+
+  .stbm-group-select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .stbm-field,
+  .stbm-field-sm,
+  .stbm-inline-bar > .stbm-input {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .stbm-align-end {
+    align-self: flex-start;
+    padding-bottom: 0;
+  }
+
+  .stbm-subpanel-actions {
+    justify-content: stretch;
+  }
+
+  .stbm-subpanel-actions > .stbm-btn {
+    flex: 1 1 auto;
+  }
+
+  .stbm-diff-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .stbm-content-pre {
+    max-height: 220px;
+    font-size: 0.82em;
+  }
+
+  .stbm-diag-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
 }

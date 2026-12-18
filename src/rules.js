@@ -713,6 +713,42 @@ export function unbindWorldbookFromCharLore(charLore, bookName) {
 }
 
 /**
+ * 将 charLore 中所有引用 oldBookName 的附加世界书重链接为 newBookName（纯函数，自动去重）。
+ */
+export function retargetWorldbookInCharLore(charLore, oldBookName, newBookName) {
+  const from = String(oldBookName ?? '').trim();
+  const to = String(newBookName ?? '').trim();
+  if (!Array.isArray(charLore) || !from || !to || from === to) {
+    return { changed: false, nextCharLore: Array.isArray(charLore) ? deepClone(charLore) : [], affectedOwners: [] };
+  }
+
+  const nextCharLore = deepClone(charLore);
+  const affectedOwners = [];
+
+  for (const item of nextCharLore) {
+    if (!item || !Array.isArray(item.extraBooks)) continue;
+    if (!item.extraBooks.includes(from)) continue;
+    const replaced = [];
+    const seen = new Set();
+    for (const name of item.extraBooks) {
+      const mapped = name === from ? to : name;
+      if (mapped && !seen.has(mapped)) {
+        seen.add(mapped);
+        replaced.push(mapped);
+      }
+    }
+    item.extraBooks = replaced;
+    affectedOwners.push(String(item.name || '未知角色'));
+  }
+
+  return {
+    changed: affectedOwners.length > 0,
+    nextCharLore,
+    affectedOwners,
+  };
+}
+
+/**
  * 为对话补全预设生成不冲突且非系统保留的提示词 identifier。
  */
 export function generatePromptIdentifier(existingIdentifiers = new Set(), prefix = 'stbm') {

@@ -40,21 +40,27 @@ function mountSettingsPanel() {
 
   const desc = document.createElement('p');
   desc.className = 'stbm-settings-desc';
-  desc.textContent = '批量筛选与删除角色世界书（支持同步解绑）及对话补全预设，并按 SillyTavern 原生规则批量新增条目。';
+  desc.textContent = '批量管理角色卡（三档删除、聊天记录删改、整体更新替换含世界书/正则/酒馆助手脚本）、世界书与对话补全预设，支持全对象重命名与就地编辑。';
 
   const btnRow = document.createElement('div');
   btnRow.className = 'stbm-settings-actions';
 
+  const openCharBtn = document.createElement('button');
+  openCharBtn.type = 'button';
+  openCharBtn.className = 'menu_button stbm-btn stbm-btn-primary';
+  openCharBtn.textContent = '角色卡批量管理';
+  openCharBtn.addEventListener('click', () => modalController?.open('characters'));
+
   const openWbBtn = document.createElement('button');
   openWbBtn.type = 'button';
-  openWbBtn.className = 'menu_button stbm-btn stbm-btn-primary';
-  openWbBtn.textContent = '打开批量管理面板';
+  openWbBtn.className = 'menu_button stbm-btn stbm-btn-secondary';
+  openWbBtn.textContent = '世界书管理';
   openWbBtn.addEventListener('click', () => modalController?.open('worldbooks'));
 
   const openPresetBtn = document.createElement('button');
   openPresetBtn.type = 'button';
   openPresetBtn.className = 'menu_button stbm-btn stbm-btn-secondary';
-  openPresetBtn.textContent = '直达预设管理';
+  openPresetBtn.textContent = '预设管理';
   openPresetBtn.addEventListener('click', () => modalController?.open('presets'));
 
   const diagBtn = document.createElement('button');
@@ -63,6 +69,7 @@ function mountSettingsPanel() {
   diagBtn.textContent = '环境自检';
   diagBtn.addEventListener('click', () => modalController?.open('diagnostics'));
 
+  btnRow.appendChild(openCharBtn);
   btnRow.appendChild(openWbBtn);
   btnRow.appendChild(openPresetBtn);
   btnRow.appendChild(diagBtn);
@@ -129,15 +136,17 @@ function registerSlashCommandSafe() {
         aliases: ['bm'],
         callback: async (_namedArgs, unnamedArgs) => {
           const arg = String(unnamedArgs ?? '').trim().toLowerCase();
-          const tab = arg === 'presets' || arg === 'preset'
-            ? 'presets'
-            : arg === 'diag' || arg === 'diagnostics'
-              ? 'diagnostics'
-              : 'worldbooks';
+          const tab = arg === 'characters' || arg === 'char' || arg === 'chars'
+            ? 'characters'
+            : arg === 'presets' || arg === 'preset'
+              ? 'presets'
+              : arg === 'diag' || arg === 'diagnostics'
+                ? 'diagnostics'
+                : 'worldbooks';
           await modalController?.open(tab);
           return '';
         },
-        helpString: '打开「世界书与预设批量管理」面板。可选参数：worldbooks | presets | diag',
+        helpString: '打开批量管理面板。可选参数：characters | worldbooks | presets | diag',
       }),
     );
   } catch (error) {

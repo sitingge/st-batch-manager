@@ -10,10 +10,19 @@ import {
   applyPromptToPreset,
   classifyWorldbooks,
   normalizeWorldbookEntriesMap,
+  retargetWorldbookInCharLore,
   unbindWorldbookFromCharLore,
   updatePresetPromptEntry,
   updateWorldbookEntry,
 } from './rules.js';
+import {
+  buildCharacterReplacementPayload,
+  convertCharacterBookToWorldInfo,
+  normalizeChatFileName,
+  planCharacterBatchDelete,
+  summarizeCharacterCard,
+  validateRenameInput,
+} from './character-rules.js';
 
 export const EXTENSION_ID = 'st-batch-manager';
 export const SETTINGS_KEY = 'stbm_settings';
@@ -142,6 +151,11 @@ export function runHostDiagnostics() {
       detail: presetManager
         ? `已连接 openai PresetManager（deletePreset: ${typeof presetManager.deletePreset === 'function' ? '有' : '无'}，savePreset: ${typeof presetManager.savePreset === 'function' ? '有' : '无'}）`
         : '未检测到 openai PresetManager，将降级调用同源 /api/presets/* 接口',
+    },
+    {
+      name: '角色列表刷新与内嵌世界书转换 (getCharacters / convertCharacterBook)',
+      status: typeof ctx?.getCharacters === 'function' ? 'ok' : 'warn',
+      detail: `getCharacters: ${typeof ctx?.getCharacters === 'function' ? '有' : '无'}，convertCharacterBook: ${typeof ctx?.convertCharacterBook === 'function' ? '有（原生）' : '使用内置兼容转换器'}`,
     },
     {
       name: '斜杠命令 (/batch-manager)',
@@ -649,15 +663,550 @@ export async function exportBackupBundle(kind, names) {
   };
 
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+  triggerJsonDownload(blob, `st-batch-backup-${kind}`);
+
+  return { exportedCount: Object.keys(items).length, failed };
+}
+
+function triggerJsonDownload(blob, prefix) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   a.href = url;
-  a.download = `st-batch-backup-${kind}-${stamp}.json`;
+  a.download = `${prefix}-${stamp}.json`;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
-  return { exportedCount: Object.keys(items).length, failed };
+/**
+ * 重命名世界书，并可选自动重链接所有绑定该世界书的角色主书与附加书（对齐 ST 1.18.0 renameWorldInfo 规则）。
+ */
+export async function renameWorldbook(oldName, newName, options = {}) {
+  const updateCharacterLinks = options.updateCharacterLinks !== false;
+  const ctx = getHostContext();
+  const existingBooks = await listWorldbooksWithBindings();
+  const check = validateRenameInput(
+    oldName,
+    newName,
+    existingBooks.map((b) => b.name),
+  );
+  if (!check.valid) {
+    throw new Error(check.error);
+  }
+  const targetName = check.normalizedName;
+
+  const data = await fetchWorldbookData(oldName);
+  await saveWorldbookData(targetName, data);
+
+  if (typeof ctx?.deleteWorldInfo === 'function') {
+    await ctx.deleteWorldInfo(oldName);
+  } else {
+    await postJson('/api/worldinfo/delete', { name: oldName });
+  }
+
+  const retargetNotes = [];
+  if (updateCharacterLinks) {
+    const matchedBook = existingBooks.find((b) => b.name === oldName);
+    for (const charRef of matchedBook?.primaryCharacters || []) {
+      if (typeof ctx?.writeExtensionField === 'function' && charRef.index >= 0) {
+        await ctx.writeExtensionField(charRef.index, 'world', targetName);
+      } else if (charRef.avatar) {
+        await postJson('/api/characters/merge-attributes', {
+          avatar: charRef.avatar,
+          data: { extensions: { world: targetName } },
+        });
+      }
+      if (ctx?.characters?.[charRef.index]?.data?.extensions) {
+        ctx.characters[charRef.index].data.extensions.world = targetName;
+      }
+      retargetNotes.push(`主书重链接:${charRef.name}`);
+    }
+
+    const { container, list } = getCharLoreContainer(ctx);
+    if (container && Array.isArray(list)) {
+      const { changed, nextCharLore, affectedOwners } = retargetWorldbookInCharLore(list, oldName, targetName);
+      if (changed) {
+        container.charLore = nextCharLore;
+        saveExtensionSettings();
+        retargetNotes.push(`附加书重链接:${affectedOwners.join('、')}`);
+      }
+    }
+  }
+
+  if (typeof ctx?.updateWorldInfoList === 'function') {
+    try {
+      await ctx.updateWorldInfoList();
+    } catch {
+      // 不阻断返回
+    }
+  }
+
+  return {
+    oldName,
+    newName: targetName,
+    message:
+      retargetNotes.length > 0
+        ? `已重命名为「${targetName}」（${retargetNotes.join('；')}）`
+        : `已重命名为「${targetName}」`,
+  };
+}
+
+/**
+ * 重命名对话补全预设（Chat Completion / openai），支持任意非当前预设安全改名。
+ */
+export async function renameOpenAIPreset(oldName, newName) {
+  const ctx = getHostContext();
+  const presetManager = typeof ctx?.getPresetManager === 'function' ? ctx.getPresetManager('openai') : null;
+  const existing = await listOpenAIPresets();
+  const check = validateRenameInput(
+    oldName,
+    newName,
+    existing.map((p) => p.name),
+  );
+  if (!check.valid) {
+    throw new Error(check.error);
+  }
+  const targetName = check.normalizedName;
+
+  const data = await fetchOpenAIPresetData(oldName);
+  if (!data || typeof data !== 'object') {
+    throw new Error(`无法读取原预设「${oldName}」的内容。`);
+  }
+
+  await saveOpenAIPresetData(targetName, data);
+
+  if (presetManager && typeof presetManager.deletePreset === 'function') {
+    const ok = await presetManager.deletePreset(oldName);
+    if (ok === false) {
+      throw new Error(`已创建新预设「${targetName}」，但删除旧预设「${oldName}」失败。`);
+    }
+  } else {
+    await postJson('/api/presets/delete', { apiId: 'openai', name: oldName });
+  }
+
+  return {
+    oldName,
+    newName: targetName,
+    message: `已重命名为「${targetName}」`,
+  };
+}
+
+/**
+ * 列出全部角色卡及其世界书绑定、局部正则与酒馆助手摘要
+ */
+export async function listCharactersWithDetails() {
+  const ctx = getHostContext();
+  const characters = Array.isArray(ctx?.characters) ? ctx.characters : [];
+  const { list: charLore } = getCharLoreContainer(ctx);
+
+  const charLoreByOwner = new Map();
+  if (Array.isArray(charLore)) {
+    for (const item of charLore) {
+      const owner = String(item?.name ?? '').trim();
+      if (owner && Array.isArray(item?.extraBooks)) {
+        charLoreByOwner.set(owner, item.extraBooks.map((b) => String(b ?? '').trim()).filter(Boolean));
+      }
+    }
+  }
+
+  return characters
+    .map((char, index) => {
+      if (!char || typeof char !== 'object' || !char.avatar) return null;
+      const avatar = String(char.avatar).trim();
+      const stem = avatar.replace(/\.[^.]+$/, '');
+      const name = String(char.name || char.data?.name || '').trim();
+      const extraBooks = Array.from(
+        new Set([
+          ...(charLoreByOwner.get(avatar) || []),
+          ...(charLoreByOwner.get(stem) || []),
+          ...(charLoreByOwner.get(name) || []),
+        ]),
+      );
+      const summary = summarizeCharacterCard(char, extraBooks);
+      const thumbnailUrl = typeof ctx?.getThumbnailUrl === 'function'
+        ? ctx.getThumbnailUrl('avatar', avatar)
+        : `/thumbnail?type=avatar&file=${encodeURIComponent(avatar)}`;
+      return {
+        ...summary,
+        index,
+        thumbnailUrl,
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+}
+
+/**
+ * 拉取完整（非 shallow）角色卡数据，确保 regex_scripts、tavern_helper、character_book 全部完整
+ */
+export async function fetchFullCharacterData(avatar) {
+  return postJson('/api/characters/get', { avatar_url: avatar });
+}
+
+/**
+ * 重命名角色卡（调用 ST 原生 /api/characters/rename，服务端自动同步角色 PNG 与聊天文件夹）
+ */
+export async function renameCharacterCard(avatar, newName) {
+  const ctx = getHostContext();
+  const chars = await listCharactersWithDetails();
+  const current = chars.find((c) => c.avatar === avatar);
+  if (!current) {
+    throw new Error(`未找到角色卡：${avatar}`);
+  }
+  const check = validateRenameInput(current.name, newName, [], { allowCaseOnly: false });
+  if (!check.valid) {
+    throw new Error(check.error);
+  }
+  const targetName = check.normalizedName;
+
+  const res = await postJson('/api/characters/rename', {
+    avatar_url: avatar,
+    new_name: targetName,
+  });
+  const newAvatar = String(res?.avatar || avatar);
+
+  // 若内存中存在 charLore 附加世界书配置，同步更新旧文件名引用
+  const { container, list } = getCharLoreContainer(ctx);
+  if (container && Array.isArray(list)) {
+    const oldStem = avatar.replace(/\.[^.]+$/, '');
+    const newStem = newAvatar.replace(/\.[^.]+$/, '');
+    let changed = false;
+    for (const item of list) {
+      if (item && (item.name === oldStem || item.name === avatar)) {
+        item.name = newStem;
+        changed = true;
+      }
+    }
+    if (changed) saveExtensionSettings();
+  }
+
+  if (typeof ctx?.getCharacters === 'function') {
+    await ctx.getCharacters();
+  }
+
+  return {
+    oldAvatar: avatar,
+    newAvatar,
+    newName: targetName,
+    message: `角色已重命名为「${targetName}」（新文件：${newAvatar}，聊天目录已自动同步）`,
+  };
+}
+
+/**
+ * 批量删除角色卡（支持三档：仅删角色卡 / 角色卡+世界书 / 角色卡+世界书+全部聊天记录）
+ */
+export async function batchDeleteCharacters(selectedAvatars, options = {}, onProgress = null) {
+  const ctx = getHostContext();
+  const characters = Array.isArray(ctx?.characters) ? ctx.characters : [];
+  const { container, list: charLore } = getCharLoreContainer(ctx);
+
+  const plan = planCharacterBatchDelete(characters, selectedAvatars, charLore, options);
+  const results = [];
+  const totalSteps = plan.targetCharacters.length + plan.worldbooksToDelete.length;
+  let step = 0;
+
+  for (const target of plan.targetCharacters) {
+    step += 1;
+    if (onProgress) onProgress(step, totalSteps, `角色卡：${target.name}`);
+    try {
+      await postJson('/api/characters/delete', {
+        avatar_url: target.avatar,
+        delete_chats: plan.deleteChats,
+      });
+
+      // 清理已删角色的 charLore 残留条目
+      if (container && Array.isArray(container.charLore)) {
+        const stem = target.avatar.replace(/\.[^.]+$/, '');
+        const before = container.charLore.length;
+        container.charLore = container.charLore.filter((item) => item?.name !== stem && item?.name !== target.avatar);
+        if (container.charLore.length !== before) saveExtensionSettings();
+      }
+
+      results.push({
+        name: `角色卡：${target.name}`,
+        status: 'success',
+        message: plan.deleteChats ? '已删除角色卡及全部聊天记录' : '已删除角色卡（保留聊天记录）',
+      });
+    } catch (error) {
+      results.push({
+        name: `角色卡：${target.name}`,
+        status: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  for (const book of plan.worldbooksToDelete) {
+    step += 1;
+    if (onProgress) onProgress(step, totalSteps, `世界书：${book.name}`);
+    try {
+      if (typeof ctx?.deleteWorldInfo === 'function') {
+        await ctx.deleteWorldInfo(book.name);
+      } else {
+        await postJson('/api/worldinfo/delete', { name: book.name });
+      }
+      results.push({
+        name: `世界书：${book.name}`,
+        status: 'success',
+        message: '已连带删除绑定世界书',
+      });
+    } catch (error) {
+      results.push({
+        name: `世界书：${book.name}`,
+        status: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  for (const skipped of plan.sharedWorldbooksSkipped) {
+    results.push({
+      name: `世界书：${skipped.name}`,
+      status: 'skipped',
+      message: `已被其他存活角色共用（${skipped.usedBy.join('、')}），已自动保护跳过`,
+    });
+  }
+
+  if (typeof ctx?.getCharacters === 'function') {
+    try {
+      await ctx.getCharacters();
+    } catch {
+      // 不阻断回执
+    }
+  }
+  if (plan.worldbooksToDelete.length > 0 && typeof ctx?.updateWorldInfoList === 'function') {
+    try {
+      await ctx.updateWorldInfoList();
+    } catch {
+      // 不阻断回执
+    }
+  }
+
+  return results;
+}
+
+/**
+ * 列出指定角色卡的全部聊天记录
+ */
+export async function listCharacterChats(avatar) {
+  const payload = await postJson('/api/characters/chats', { avatar_url: avatar });
+  if (!Array.isArray(payload)) {
+    return [];
+  }
+  return payload
+    .filter((item) => item && item.file_name)
+    .map((item) => ({
+      fileName: String(item.file_name),
+      displayName: String(item.file_name).replace(/\.jsonl$/i, ''),
+      chatItems: Number(item.chat_items ?? 0),
+      fileSize: String(item.file_size ?? ''),
+      lastMes: String(item.last_mes ?? ''),
+      preview: String(item.mes ?? '').slice(0, 140),
+    }))
+    .sort((a, b) => b.lastMes.localeCompare(a.lastMes));
+}
+
+/**
+ * 重命名单条聊天记录
+ */
+export async function renameCharacterChat(avatar, oldFileName, newBaseName, existingFileNames = []) {
+  const oldNormalized = normalizeChatFileName(oldFileName);
+  const newNormalized = normalizeChatFileName(newBaseName);
+  const check = validateRenameInput(
+    oldNormalized.replace(/\.jsonl$/i, ''),
+    newNormalized.replace(/\.jsonl$/i, ''),
+    existingFileNames.map((f) => String(f).replace(/\.jsonl$/i, '')),
+  );
+  if (!check.valid) {
+    throw new Error(check.error);
+  }
+  const finalRenamed = normalizeChatFileName(check.normalizedName);
+
+  const res = await postJson('/api/chats/rename', {
+    is_group: false,
+    avatar_url: avatar,
+    original_file: oldNormalized,
+    renamed_file: finalRenamed,
+  });
+  if (res?.error) {
+    throw new Error('酒馆服务端拒绝重命名，请检查目标名称是否已存在。');
+  }
+  return {
+    oldFileName: oldNormalized,
+    newFileName: res?.sanitizedFileName ? normalizeChatFileName(res.sanitizedFileName) : finalRenamed,
+    message: `聊天记录已重命名为「${res?.sanitizedFileName || check.normalizedName}」`,
+  };
+}
+
+/**
+ * 批量或单独删除指定角色的聊天记录
+ */
+export async function batchDeleteCharacterChats(avatar, chatFileNames, onProgress = null) {
+  const results = [];
+  for (let i = 0; i < chatFileNames.length; i += 1) {
+    const fileName = normalizeChatFileName(chatFileNames[i]);
+    if (onProgress) onProgress(i + 1, chatFileNames.length, fileName);
+    try {
+      await postJson('/api/chats/delete', {
+        avatar_url: avatar,
+        chatfile: fileName,
+      });
+      results.push({
+        name: fileName,
+        status: 'success',
+        message: '已删除聊天记录',
+      });
+    } catch (error) {
+      results.push({
+        name: fileName,
+        status: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return results;
+}
+
+/**
+ * 整体更新/替换角色卡（支持 PNG/JSON）：
+ * - 完整更新角色本体、头像（可选）、内嵌世界书覆盖/重绑独立世界书、局部正则 regex_scripts、酒馆助手脚本 tavern_helper
+ * - 严格保留原头像文件名与全部聊天记录
+ */
+export async function replaceCharacterFull(targetAvatar, uploadedFile, parsedNewCard, options = {}) {
+  const ctx = getHostContext();
+  const oldChar = await fetchFullCharacterData(targetAvatar);
+  const { mergePayload, worldbookPlan } = buildCharacterReplacementPayload(oldChar, parsedNewCard, options);
+
+  const notes = [];
+  const isPngUpload = Boolean(uploadedFile && /\.png$/i.test(uploadedFile.name || ''));
+  const replaceAvatar = options.replaceAvatar !== false;
+
+  // 1. 若上传 PNG 且勾选替换头像，走 ST 原生 /api/characters/import + preserved_name 替换整张 PNG 并保留原文件名与聊天记录
+  if (isPngUpload && replaceAvatar) {
+    const formData = new FormData();
+    formData.append('avatar', uploadedFile);
+    formData.append('file_type', 'png');
+    formData.append('user_name', String(ctx?.name1 || 'User'));
+    formData.append('preserved_name', targetAvatar);
+
+    const headers = typeof ctx?.getRequestHeaders === 'function'
+      ? ctx.getRequestHeaders({ omitContentType: true })
+      : {};
+
+    const resp = await fetch('/api/characters/import', {
+      method: 'POST',
+      headers,
+      body: formData,
+      cache: 'no-cache',
+    });
+    if (!resp.ok) {
+      throw new Error(`替换角色卡 PNG 失败：HTTP ${resp.status}`);
+    }
+    const importRes = await resp.json();
+    if (importRes?.error) {
+      throw new Error(`替换角色卡 PNG 失败：${importRes.error}`);
+    }
+    notes.push('已替换角色卡 PNG 与头像');
+  }
+
+  // 2. 精确写入合并后的角色数据（确保世界书绑定、局部正则、酒馆助手脚本严格按用户勾选生效）
+  const unsetSentinel = ctx?.constants?.unset;
+  if (unsetSentinel !== undefined && options.replaceTavernHelper !== false) {
+    const hadTh = oldChar?.data?.extensions?.tavern_helper !== undefined;
+    const hasNewTh = mergePayload.data?.extensions?.tavern_helper !== undefined;
+    if (hadTh && !hasNewTh) {
+      mergePayload.data.extensions.tavern_helper = unsetSentinel;
+    }
+  }
+
+  await postJson('/api/characters/merge-attributes', mergePayload);
+  notes.push('已写入角色本体、局部正则与酒馆助手扩展字段');
+
+  // 3. 同步转换并写入角色世界书（解决 ST 原生替换不更新世界书的核心痛点）
+  if (worldbookPlan.shouldWriteWorldbook && worldbookPlan.characterBook) {
+    const convertedWorld = typeof ctx?.convertCharacterBook === 'function'
+      ? ctx.convertCharacterBook(worldbookPlan.characterBook)
+      : convertCharacterBookToWorldInfo(worldbookPlan.characterBook);
+
+    await saveWorldbookData(worldbookPlan.targetWorldbookName, convertedWorld);
+    notes.push(`已整体覆盖更新世界书「${worldbookPlan.targetWorldbookName}」（${Object.keys(convertedWorld.entries || {}).length} 条条目）`);
+
+    // 若用户选择“使用新世界书名并删除旧世界书”，先检查是否还有其他角色共用旧世界书
+    if (worldbookPlan.oldWorldbookToCleanup) {
+      const otherUsers = (ctx?.characters || []).filter(
+        (c) => c && c.avatar !== targetAvatar && c.data?.extensions?.world === worldbookPlan.oldWorldbookToCleanup,
+      );
+      if (otherUsers.length > 0) {
+        notes.push(`旧世界书「${worldbookPlan.oldWorldbookToCleanup}」仍被其他角色使用，已跳过删除`);
+      } else {
+        if (typeof ctx?.deleteWorldInfo === 'function') {
+          await ctx.deleteWorldInfo(worldbookPlan.oldWorldbookToCleanup);
+        } else {
+          await postJson('/api/worldinfo/delete', { name: worldbookPlan.oldWorldbookToCleanup });
+        }
+        notes.push(`已删除旧世界书「${worldbookPlan.oldWorldbookToCleanup}」`);
+      }
+    }
+  }
+
+  if (typeof ctx?.getCharacters === 'function') {
+    await ctx.getCharacters();
+  }
+  if (worldbookPlan.shouldWriteWorldbook && typeof ctx?.updateWorldInfoList === 'function') {
+    await ctx.updateWorldInfoList();
+  }
+
+  return {
+    avatar: targetAvatar,
+    targetWorldbookName: worldbookPlan.targetWorldbookName,
+    message: notes.join('；'),
+  };
+}
+
+/**
+ * 导出所选角色卡（含其绑定的主世界书）为备份 JSON 文件
+ */
+export async function exportCharacterBackupBundle(avatars) {
+  const characters = {};
+  const worldbooks = {};
+  const failed = [];
+
+  for (const avatar of avatars) {
+    try {
+      const fullChar = await fetchFullCharacterData(avatar);
+      characters[avatar] = fullChar;
+      const primaryWorld = String(fullChar?.data?.extensions?.world ?? '').trim();
+      if (primaryWorld && !worldbooks[primaryWorld]) {
+        try {
+          const wbData = await fetchWorldbookData(primaryWorld);
+          worldbooks[primaryWorld] = { ...wbData, entries: normalizeWorldbookEntriesMap(wbData) };
+        } catch (wbErr) {
+          failed.push({ name: `世界书:${primaryWorld}`, error: wbErr instanceof Error ? wbErr.message : String(wbErr) });
+        }
+      }
+    } catch (error) {
+      failed.push({ name: avatar, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  const payload = {
+    exportedBy: EXTENSION_ID,
+    exportedAt: new Date().toISOString(),
+    kind: 'character_bundle',
+    characterCount: Object.keys(characters).length,
+    worldbookCount: Object.keys(worldbooks).length,
+    failed,
+    characters,
+    worldbooks,
+  };
+
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+  triggerJsonDownload(blob, 'st-batch-backup-characters');
+  return {
+    characterCount: payload.characterCount,
+    worldbookCount: payload.worldbookCount,
+    failed,
+  };
 }

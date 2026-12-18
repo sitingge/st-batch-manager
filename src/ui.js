@@ -29,11 +29,15 @@ import {
   fetchOpenAIPresetData,
   fetchWorldbookData,
   getExtensionSettings,
+  listCharactersWithDetails,
   listOpenAIPresets,
   listWorldbooksWithBindings,
+  renameOpenAIPreset,
+  renameWorldbook,
   runHostDiagnostics,
   saveExtensionSettings,
 } from './host-adapter.js';
+import { createCharactersTabController } from './characters-ui.js';
 
 function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
@@ -113,6 +117,16 @@ export function createBatchManagerModal() {
     // 多标签同时打开：Map<name, { data, loading, error, query, groupId, expandedIds: Set }>
     openPresets: new Map(),
     activePresetName: null,
+
+    characters: [],
+    characterFilter: 'all', // 'all' | 'with_wb' | 'with_regex' | 'with_th'
+    characterSearch: '',
+    selectedCharacters: new Set(),
+    characterPanel: 'none', // 'none' | 'delete'
+    characterDeleteMode: 'card_and_worldbook',
+    characterDeleteIncludeExtra: false,
+    openCharacters: new Map(),
+    activeCharacterAvatar: null,
 
     diagnostics: null,
     logs: [],
@@ -303,6 +317,22 @@ export function createBatchManagerModal() {
       setSimpleBanner('error', `读取对话补全预设列表失败：${error instanceof Error ? error.message : String(error)}`);
     }
 
+    try {
+      state.characters = await listCharactersWithDetails();
+      const existingAvatars = new Set(state.characters.map((c) => c.avatar));
+      state.selectedCharacters = new Set([...state.selectedCharacters].filter((a) => existingAvatars.has(a)));
+      for (const openAvatar of Array.from(state.openCharacters.keys())) {
+        if (!existingAvatars.has(openAvatar)) state.openCharacters.delete(openAvatar);
+      }
+      if (state.activeCharacterAvatar && !state.openCharacters.has(state.activeCharacterAvatar)) {
+        const rest = Array.from(state.openCharacters.keys());
+        state.activeCharacterAvatar = rest.length > 0 ? rest[rest.length - 1] : null;
+      }
+    } catch (error) {
+      state.characters = [];
+      setSimpleBanner('error', `读取角色卡列表失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+
     renderBody();
 
     if (state.activeWorldbookName) {
@@ -311,7 +341,18 @@ export function createBatchManagerModal() {
     if (state.activePresetName) {
       await inspectPreset(state.activePresetName, { forceReload: true });
     }
+    if (state.activeCharacterAvatar) {
+      await charactersTab.inspectCharacter(state.activeCharacterAvatar, { forceReload: true });
+    }
   }
+
+  const charactersTab = createCharactersTabController({
+    state,
+    renderBody,
+    pushLog,
+    setSimpleBanner,
+    refreshAllData,
+  });
 
   function getFilteredWorldbooks() {
     const q = state.worldbookSearch.trim().toLowerCase();
@@ -984,6 +1025,16 @@ export function createBatchManagerModal() {
           }),
           el('button', {
             type: 'button',
+            className: 'stbm-btn stbm-btn-secondary stbm-btn-xs',
+            disabled: state.busy || rec.loading,
+            text: rec.renaming ? '取消重命名' : '重命名世界书',
+            onclick: () => {
+              rec.renaming = !rec.renaming;
+              renderBody();
+            },
+          }),
+          el('button', {
+            type: 'button',
             className: 'stbm-btn stbm-btn-ghost stbm-btn-xs',
             disabled: rec.loading,
             text: '刷新条目',
@@ -992,6 +1043,42 @@ export function createBatchManagerModal() {
         ]),
       ]),
     );
+
+    if (rec.renaming) {
+      const renameInput = el('input', { type: 'text', className: 'stbm-input', value: bookName, placeholder: '输入新世界书名称...' });
+      const relinkCb = el('input', { type: 'checkbox', checked: true });
+      const renameErr = el('div', { className: 'stbm-val-err' });
+      const renameOkBtn = el('button', {
+        type: 'button',
+        className: 'stbm-btn stbm-btn-primary stbm-btn-xs',
+        text: '确认重命名',
+        onclick: async () => {
+          renameErr.textContent = '';
+          renameOkBtn.disabled = true;
+          renameOkBtn.textContent = '重命名中...';
+          try {
+            const res = await renameWorldbook(bookName, renameInput.value, { updateCharacterLinks: relinkCb.checked });
+            state.openWorldbooks.delete(bookName);
+            state.selectedWorldbooks.delete(bookName);
+            state.activeWorldbookName = res.newName;
+            pushLog('重命名世界书', [{ name: bookName, status: 'success', message: res.message }]);
+            await refreshAllData();
+            await inspectWorldbook(res.newName, { forceReload: true });
+          } catch (error) {
+            renameErr.textContent = error instanceof Error ? error.message : String(error);
+            renameOkBtn.disabled = false;
+            renameOkBtn.textContent = '确认重命名';
+          }
+        },
+      });
+      card.appendChild(
+        el('div', { className: 'stbm-subpanel' }, [
+          el('div', { className: 'stbm-inline-bar' }, [renameInput, renameOkBtn]),
+          el('label', { className: 'stbm-inline-check' }, [relinkCb, el('span', { text: '同步更新所有绑定该世界书的角色主书与附加书链接（推荐）' })]),
+          renameErr,
+        ]),
+      );
+    }
 
     if (rec.loading) {
       card.appendChild(el('div', { className: 'stbm-empty', text: '正在从酒馆读取世界书条目内容...' }));
@@ -2146,6 +2233,16 @@ export function createBatchManagerModal() {
           }),
           el('button', {
             type: 'button',
+            className: 'stbm-btn stbm-btn-secondary stbm-btn-xs',
+            disabled: state.busy || rec.loading,
+            text: rec.renaming ? '取消重命名' : '重命名预设',
+            onclick: () => {
+              rec.renaming = !rec.renaming;
+              renderBody();
+            },
+          }),
+          el('button', {
+            type: 'button',
             className: 'stbm-btn stbm-btn-ghost stbm-btn-xs',
             disabled: rec.loading,
             text: '刷新条目',
@@ -2154,6 +2251,40 @@ export function createBatchManagerModal() {
         ]),
       ]),
     );
+
+    if (rec.renaming) {
+      const renameInput = el('input', { type: 'text', className: 'stbm-input', value: presetName, placeholder: '输入新预设名称...' });
+      const renameErr = el('div', { className: 'stbm-val-err' });
+      const renameOkBtn = el('button', {
+        type: 'button',
+        className: 'stbm-btn stbm-btn-primary stbm-btn-xs',
+        text: '确认重命名',
+        onclick: async () => {
+          renameErr.textContent = '';
+          renameOkBtn.disabled = true;
+          renameOkBtn.textContent = '重命名中...';
+          try {
+            const res = await renameOpenAIPreset(presetName, renameInput.value);
+            state.openPresets.delete(presetName);
+            state.selectedPresets.delete(presetName);
+            state.activePresetName = res.newName;
+            pushLog('重命名对话补全预设', [{ name: presetName, status: 'success', message: res.message }]);
+            await refreshAllData();
+            await inspectPreset(res.newName, { forceReload: true });
+          } catch (error) {
+            renameErr.textContent = error instanceof Error ? error.message : String(error);
+            renameOkBtn.disabled = false;
+            renameOkBtn.textContent = '确认重命名';
+          }
+        },
+      });
+      card.appendChild(
+        el('div', { className: 'stbm-subpanel' }, [
+          el('div', { className: 'stbm-inline-bar' }, [renameInput, renameOkBtn]),
+          renameErr,
+        ]),
+      );
+    }
 
     if (rec.loading) {
       card.appendChild(el('div', { className: 'stbm-empty', text: '正在从酒馆读取预设详细条目与内容...' }));
@@ -2851,7 +2982,9 @@ export function createBatchManagerModal() {
       bodyEl.appendChild(banner);
     }
 
-    if (state.activeTab === 'worldbooks') {
+    if (state.activeTab === 'characters') {
+      bodyEl.appendChild(charactersTab.renderCharactersTab());
+    } else if (state.activeTab === 'worldbooks') {
       bodyEl.appendChild(renderWorldbooksTab());
     } else if (state.activeTab === 'presets') {
       bodyEl.appendChild(renderPresetsTab());
@@ -2864,6 +2997,7 @@ export function createBatchManagerModal() {
     if (overlayEl) return;
 
     const tabs = [
+      { id: 'characters', label: '角色卡批量管理' },
       { id: 'worldbooks', label: '世界书批量管理' },
       { id: 'presets', label: '对话补全预设管理' },
       { id: 'diagnostics', label: '日志与环境自检' },
@@ -2894,8 +3028,8 @@ export function createBatchManagerModal() {
     const dialog = el('div', { className: 'stbm-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': '世界书与预设批量管理' }, [
       el('div', { className: 'stbm-header' }, [
         el('div', { className: 'stbm-header-title-wrap' }, [
-          el('h3', { className: 'stbm-title', text: '世界书与预设批量管理' }),
-          el('span', { className: 'stbm-subtitle', text: '左侧点选同时打开多个详情标签 · 右侧查看完整条目正文与就地选位插入' }),
+          el('h3', { className: 'stbm-title', text: '角色卡、世界书与预设批量管理' }),
+          el('span', { className: 'stbm-subtitle', text: '角色卡整体更新/三档批量删除/聊天记录管理 · 世界书与预设多标签查看、重命名、编辑与选位插入' }),
         ]),
         el('div', { className: 'stbm-header-actions' }, [
           el('button', {
@@ -2942,7 +3076,7 @@ export function createBatchManagerModal() {
 
   async function open(initialTab = null) {
     ensureMounted();
-    if (initialTab && ['worldbooks', 'presets', 'diagnostics'].includes(initialTab)) {
+    if (initialTab && ['characters', 'worldbooks', 'presets', 'diagnostics'].includes(initialTab)) {
       state.activeTab = initialTab;
     }
     state.open = true;

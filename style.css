@@ -606,6 +606,120 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
+.stbm-inline-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.stbm-inline-bar > .stbm-input {
+  flex: 1 1 220px;
+}
+
+.stbm-char-avatar-sm {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
+}
+
+.stbm-char-avatar-lg {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.2));
+}
+
+.stbm-char-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.stbm-chat-row-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.stbm-chat-row-left input[type="checkbox"] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.stbm-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stbm-radio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
+  background: rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+}
+
+.stbm-radio-card.is-checked {
+  border-color: rgba(239, 68, 68, 0.75);
+  background: rgba(220, 38, 38, 0.14);
+}
+
+.stbm-radio-card input[type="radio"] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.stbm-radio-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stbm-radio-title {
+  font-weight: 600;
+  font-size: 0.9em;
+}
+
+.stbm-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.stbm-diff-col {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+  background: rgba(0, 0, 0, 0.24);
+  font-size: 0.85em;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.stbm-diff-col-new {
+  border-color: rgba(59, 130, 246, 0.55);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.stbm-diff-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
 .stbm-entry-head {
   display: flex;
   flex-wrap: wrap;

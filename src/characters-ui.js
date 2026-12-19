@@ -335,35 +335,159 @@ export function createCharactersTabController({ state, renderBody, pushLog, setS
     const oldSummary = summarizeCharacterCard(rec.fullData || charMeta, charMeta.extraWorlds);
     const newSummary = rec.parsedNewCard ? summarizeCharacterCard(rec.parsedNewCard) : null;
 
+    async function handleSelectedFile(file) {
+      rec.uploadFile = file || null;
+      rec.uploadIsPng = false;
+      rec.parsedNewCard = null;
+      rec.uploadError = null;
+      if (!file) {
+        renderBody();
+        return;
+      }
+      try {
+        const buf = await file.arrayBuffer();
+        const head = new Uint8Array(buf.slice(0, 8));
+        const hasPngHeader =
+          head.length >= 8 &&
+          head[0] === 137 &&
+          head[1] === 80 &&
+          head[2] === 78 &&
+          head[3] === 71 &&
+          head[4] === 13 &&
+          head[5] === 10 &&
+          head[6] === 26 &&
+          head[7] === 10;
+
+        if (hasPngHeader || /\.png$/i.test(file.name || '')) {
+          rec.uploadIsPng = true;
+          rec.parsedNewCard = parsePngCharacterCard(buf);
+        } else {
+          const text = new TextDecoder('utf-8').decode(buf);
+          rec.parsedNewCard = normalizeCharacterCardJson(JSON.parse(text));
+        }
+      } catch (error) {
+        rec.uploadError = error instanceof Error ? error.message : String(error);
+      }
+      renderBody();
+    }
+
+    // 注意：SillyTavern 全局 style.css 对 input[type="file"] 设置了 display: none，
+    // 因此必须通过显式按钮 / 拖拽区域调用 fileInput.click() 触发文件选择器。
     const fileInput = el('input', {
       type: 'file',
       accept: '.png,.json,image/png,application/json',
-      className: 'stbm-input',
+      className: 'stbm-file-hidden',
       onchange: async (e) => {
         const file = e.target.files?.[0];
-        rec.uploadFile = file || null;
-        rec.parsedNewCard = null;
-        rec.uploadError = null;
-        if (!file) {
-          renderBody();
-          return;
-        }
-        try {
-          if (/\.png$/i.test(file.name)) {
-            const buf = await file.arrayBuffer();
-            rec.parsedNewCard = parsePngCharacterCard(buf);
-          } else {
-            const text = await file.text();
-            rec.parsedNewCard = normalizeCharacterCardJson(JSON.parse(text));
-          }
-        } catch (error) {
-          rec.uploadError = error instanceof Error ? error.message : String(error);
-        }
-        renderBody();
+        await handleSelectedFile(file);
       },
     });
 
-    const isPng = Boolean(rec.uploadFile && /\.png$/i.test(rec.uploadFile.name));
+    const pickFileBtn = el('button', {
+      type: 'button',
+      className: 'stbm-btn stbm-btn-primary stbm-btn-sm',
+      disabled: state.busy,
+      text: rec.uploadFile ? '重新选择角色卡文件' : '📁 选择新版角色卡文件（.png / .json）',
+      onclick: (e) => {
+        e.stopPropagation();
+        fileInput.value = '';
+        fileInput.click();
+      },
+    });
+
+    const clearFileBtn = rec.uploadFile
+      ? el('button', {
+          type: 'button',
+          className: 'stbm-btn stbm-btn-ghost stbm-btn-xs',
+          text: '清除已选',
+          onclick: (e) => {
+            e.stopPropagation();
+            rec.uploadFile = null;
+            rec.uploadIsPng = false;
+            rec.parsedNewCard = null;
+            rec.uploadError = null;
+            renderBody();
+          },
+        })
+      : null;
+
+    const dropzone = el(
+      'div',
+      {
+        className: `stbm-dropzone ${rec.parsedNewCard ? 'is-loaded' : ''}`,
+        onclick: () => {
+          if (!state.busy) {
+            fileInput.value = '';
+            fileInput.click();
+          }
+        },
+        ondragover: (e) => {
+          e.preventDefault();
+          dropzone.classList.add('is-dragover');
+        },
+        ondragleave: () => {
+          dropzone.classList.remove('is-dragover');
+        },
+        ondrop: async (e) => {
+          e.preventDefault();
+          dropzone.classList.remove('is-dragover');
+          const dropped = e.dataTransfer?.files?.[0];
+          if (dropped) {
+            await handleSelectedFile(dropped);
+          }
+        },
+      },
+      [
+        fileInput,
+        el('div', { className: 'stbm-dropzone-actions' }, [pickFileBtn, clearFileBtn]),
+        el('div', {
+          className: 'stbm-dropzone-status',
+          text: rec.uploadFile
+            ? `已载入文件：${rec.uploadFile.name}（${(rec.uploadFile.size / 1024).toFixed(1)} KB）`
+            : '点击上方按钮选择本地 .png / .json 角色卡，或直接将文件拖入此区域',
+        }),
+      ],
+    );
+
+    // 备用入口：手机部分 WebView 若文件选择器受限，可直接粘贴角色卡 JSON 文本解析
+    const pasteTextarea = el('textarea', {
+      className: 'stbm-textarea',
+      rows: '4',
+      placeholder: '若手机浏览器文件选择器受限，也可直接粘贴新版角色卡 JSON 文本，再点下方「解析 JSON」...',
+    });
+    const pasteDetails = el('details', { className: 'stbm-details' }, [
+      el('summary', { text: '备用方式：直接粘贴新版角色卡 JSON 文本导入' }),
+      el('div', { className: 'stbm-details-body' }, [
+        pasteTextarea,
+        el('div', { className: 'stbm-subpanel-actions' }, [
+          el('button', {
+            type: 'button',
+            className: 'stbm-btn stbm-btn-secondary stbm-btn-xs',
+            text: '解析粘贴的 JSON',
+            onclick: () => {
+              const raw = pasteTextarea.value.trim();
+              rec.uploadFile = null;
+              rec.uploadIsPng = false;
+              rec.parsedNewCard = null;
+              rec.uploadError = null;
+              if (!raw) {
+                rec.uploadError = '请先粘贴角色卡 JSON 内容。';
+                renderBody();
+                return;
+              }
+              try {
+                rec.parsedNewCard = normalizeCharacterCardJson(JSON.parse(raw));
+              } catch (error) {
+                rec.uploadError = `JSON 解析失败：${error instanceof Error ? error.message : String(error)}`;
+              }
+              renderBody();
+            },
+          }),
+        ]),
+      ]),
+    ]);
+
+    const isPng = Boolean(rec.uploadIsPng || (rec.uploadFile && /\.png$/i.test(rec.uploadFile.name)));
     const replaceCoreCb = el('input', { type: 'checkbox', checked: true });
     const replaceAvatarCb = el('input', { type: 'checkbox', checked: isPng, disabled: !isPng });
     const replaceWbCb = el('input', { type: 'checkbox', checked: Boolean(newSummary && newSummary.embeddedBookEntries > 0), disabled: !newSummary || newSummary.embeddedBookEntries === 0 });
@@ -415,6 +539,7 @@ export function createCharactersTabController({ state, renderBody, pushLog, setS
         renderBody();
         try {
           const res = await replaceCharacterFull(charMeta.avatar, rec.uploadFile, rec.parsedNewCard, {
+            isPngUpload: isPng,
             replaceCore: replaceCoreCb.checked,
             replaceAvatar: isPng && replaceAvatarCb.checked,
             replaceWorldbook: replaceWbCb.checked,
@@ -457,10 +582,8 @@ export function createCharactersTabController({ state, renderBody, pushLog, setS
         className: 'stbm-hint',
         text: '解决酒馆原生“替换角色卡不更新世界书”的问题：选择新版 .png 或 .json 角色卡，可一次性整体替换角色本体、头像、绑定世界书、局部正则（regex_scripts）与酒馆助手脚本（tavern_helper），同时完整保留现有聊天记录。',
       }),
-      el('label', { className: 'stbm-field stbm-field-full' }, [
-        el('span', { text: '选择新版角色卡文件（支持 .png / .json）' }),
-        fileInput,
-      ]),
+      dropzone,
+      pasteDetails,
     ];
 
     if (rec.uploadError) {

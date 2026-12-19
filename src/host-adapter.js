@@ -1080,7 +1080,7 @@ export async function replaceCharacterFull(targetAvatar, uploadedFile, parsedNew
   const { mergePayload, worldbookPlan } = buildCharacterReplacementPayload(oldChar, parsedNewCard, options);
 
   const notes = [];
-  const isPngUpload = Boolean(uploadedFile && /\.png$/i.test(uploadedFile.name || ''));
+  const isPngUpload = Boolean(uploadedFile && (options.isPngUpload || /\.png$/i.test(uploadedFile.name || '')));
   const replaceAvatar = options.replaceAvatar !== false;
 
   // 1. 若上传 PNG 且勾选替换头像，走 ST 原生 /api/characters/import + preserved_name 替换整张 PNG 并保留原文件名与聊天记录

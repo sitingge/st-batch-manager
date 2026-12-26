@@ -139,6 +139,100 @@ export function createBatchManagerModal() {
   let bodyEl = null;
   let tabButtons = {};
   let keydownHandler = null;
+  let lastRenderContext = null;
+
+  // 记忆各标签页及详情面板的滚动位置，避免勾选/选中重绘时跳回顶部
+  const scrollMemory = {
+    listTop: new Map(), // tabId -> scrollTop
+    rightTop: new Map(), // rightKey -> scrollTop
+    filterLeft: new Map(), // tabId -> scrollLeft
+    openTabsLeft: new Map(), // tabId -> scrollLeft
+    diagTop: 0,
+  };
+
+  function getRightScrollKey(tabId = state.activeTab) {
+    if (tabId === 'characters') return `characters:${state.activeCharacterAvatar || '__none__'}`;
+    if (tabId === 'worldbooks') return `worldbooks:${state.activeWorldbookName || '__none__'}`;
+    if (tabId === 'presets') return `presets:${state.activePresetName || '__none__'}`;
+    return tabId;
+  }
+
+  function captureScrollPositions() {
+    if (!bodyEl || !lastRenderContext) return;
+    const { tab, rightKey, mobilePane } = lastRenderContext;
+
+    const listEl = bodyEl.querySelector('.stbm-list');
+    // 移动端在 detail 视图时 .stbm-pane-left 被 display:none，此时 scrollTop 为 0，不能覆盖已记忆的列表位置
+    if (listEl && listEl.offsetParent !== null) {
+      scrollMemory.listTop.set(tab, listEl.scrollTop);
+    }
+
+    const rightEl = bodyEl.querySelector('.stbm-pane-right');
+    if (rightEl && rightEl.offsetParent !== null) {
+      scrollMemory.rightTop.set(rightKey, rightEl.scrollTop);
+    }
+
+    const filterEl = bodyEl.querySelector('.stbm-filter-bar');
+    if (filterEl && filterEl.offsetParent !== null) {
+      scrollMemory.filterLeft.set(tab, filterEl.scrollLeft);
+    }
+
+    const openTabsEl = bodyEl.querySelector('.stbm-open-tabs');
+    if (openTabsEl && openTabsEl.offsetParent !== null) {
+      scrollMemory.openTabsLeft.set(tab, openTabsEl.scrollLeft);
+    }
+
+    const diagEl = bodyEl.querySelector('.stbm-diag-scroll');
+    if (diagEl && diagEl.offsetParent !== null) {
+      scrollMemory.diagTop = diagEl.scrollTop;
+    }
+
+    void mobilePane;
+  }
+
+  function restoreScrollPositions(options = {}) {
+    if (!bodyEl) return;
+    const tab = state.activeTab;
+    const rightKey = getRightScrollKey(tab);
+
+    const applyOnce = () => {
+      if (!bodyEl) return;
+
+      const listEl = bodyEl.querySelector('.stbm-list');
+      if (listEl && listEl.offsetParent !== null) {
+        listEl.scrollTop = scrollMemory.listTop.get(tab) || 0;
+      }
+
+      const rightEl = bodyEl.querySelector('.stbm-pane-right');
+      if (rightEl && rightEl.offsetParent !== null) {
+        const targetTop = options.scrollRightToTop ? 0 : (scrollMemory.rightTop.get(rightKey) || 0);
+        rightEl.scrollTop = targetTop;
+        if (options.scrollRightToTop) {
+          scrollMemory.rightTop.set(rightKey, 0);
+        }
+      }
+
+      const filterEl = bodyEl.querySelector('.stbm-filter-bar');
+      if (filterEl && filterEl.offsetParent !== null) {
+        filterEl.scrollLeft = scrollMemory.filterLeft.get(tab) || 0;
+      }
+
+      const openTabsEl = bodyEl.querySelector('.stbm-open-tabs');
+      if (openTabsEl && openTabsEl.offsetParent !== null) {
+        openTabsEl.scrollLeft = scrollMemory.openTabsLeft.get(tab) || 0;
+      }
+
+      const diagEl = bodyEl.querySelector('.stbm-diag-scroll');
+      if (diagEl && diagEl.offsetParent !== null) {
+        diagEl.scrollTop = scrollMemory.diagTop || 0;
+      }
+    };
+
+    applyOnce();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(applyOnce);
+    }
+  }
 
   function pushLog(title, results) {
     const summary = {
@@ -449,14 +543,14 @@ export function createBatchManagerModal() {
     state.worldbookInsertDraft = draft;
     state.worldbookPanel = 'add';
     state.mobilePane = 'detail';
-    renderBody();
+    renderBody({ scrollRightToTop: true });
   }
 
   function openPresetInsertPanel(draft = null) {
     state.presetInsertDraft = draft;
     state.presetPanel = 'add';
     state.mobilePane = 'detail';
-    renderBody();
+    renderBody({ scrollRightToTop: true });
   }
 
   function renderMobilePaneSwitcher(listLabel, detailLabel) {
@@ -1656,7 +1750,7 @@ export function createBatchManagerModal() {
           onclick: () => {
             state.worldbookPanel = state.worldbookPanel === 'delete' ? 'none' : 'delete';
             if (state.worldbookPanel === 'delete') state.mobilePane = 'detail';
-            renderBody();
+            renderBody({ scrollRightToTop: state.worldbookPanel === 'delete' });
           },
         }),
       ]),
@@ -2818,7 +2912,7 @@ export function createBatchManagerModal() {
           onclick: () => {
             state.presetPanel = state.presetPanel === 'delete' ? 'none' : 'delete';
             if (state.presetPanel === 'delete') state.mobilePane = 'detail';
-            renderBody();
+            renderBody({ scrollRightToTop: state.presetPanel === 'delete' });
           },
         }),
       ]),
@@ -3027,8 +3121,9 @@ export function createBatchManagerModal() {
     }
   }
 
-  function renderBody() {
+  function renderBody(options = {}) {
     if (!bodyEl) return;
+    captureScrollPositions();
     updateTabActiveStyles();
     bodyEl.textContent = '';
     const banner = renderStatusBanner();
@@ -3045,6 +3140,13 @@ export function createBatchManagerModal() {
     } else {
       bodyEl.appendChild(renderDiagnosticsTab());
     }
+
+    lastRenderContext = {
+      tab: state.activeTab,
+      rightKey: getRightScrollKey(state.activeTab),
+      mobilePane: state.mobilePane,
+    };
+    restoreScrollPositions(options);
   }
 
   function ensureMounted() {

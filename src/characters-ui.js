@@ -749,7 +749,7 @@ export function createCharactersTabController({ state, renderBody, pushLog, setS
             text: '重命名角色卡',
             onclick: () => {
               rec.subMode = rec.subMode === 'rename' ? 'none' : 'rename';
-              renderBody();
+              renderBody({ scrollRightToTop: rec.subMode === 'rename' });
             },
           }),
           el('button', {
@@ -759,7 +759,7 @@ export function createCharactersTabController({ state, renderBody, pushLog, setS
             text: '整体更新 / 替换角色卡',
             onclick: () => {
               rec.subMode = rec.subMode === 'replace' ? 'none' : 'replace';
-              renderBody();
+              renderBody({ scrollRightToTop: rec.subMode === 'replace' });
             },
           }),
           el('button', {
@@ -1040,7 +1040,7 @@ export function createCharactersTabController({ state, renderBody, pushLog, setS
           onclick: () => {
             state.characterPanel = state.characterPanel === 'delete' ? 'none' : 'delete';
             if (state.characterPanel === 'delete') state.mobilePane = 'detail';
-            renderBody();
+            renderBody({ scrollRightToTop: state.characterPanel === 'delete' });
           },
         }),
       ]),
